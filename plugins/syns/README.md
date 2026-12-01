@@ -4,7 +4,7 @@ Keeps a [Syns](https://syns.dev) working copy converged while an agent works, tu
 
 | Hook (typed)            | Fires                     | Action                                                                                              |
 |:------------------------|:--------------------------|:----------------------------------------------------------------------------------------------------|
-| `agent_turn_prepare`    | before every turn         | `syns pull --if-repo`; a pending resolution is prepended to the turn.                                |
+| `agent_turn_prepare`    | before every turn         | `syns pull --if-repo`; a pending resolution is prepended to the turn, and in a Syns folder one line naming `syns guide`. |
 | `before_agent_finalize` | when a turn is about to finish | `syns sync --if-repo`; a resolution sends the agent back for another pass (`revise`).            |
 | `agent_end`             | when a turn ended         | `syns sync --if-repo` for a turn no `before_agent_finalize` saw (a runner that never calls it).      |
 
@@ -16,8 +16,8 @@ The handlers run the commands a person would run and only map the CLI's exit cod
 
 | `syns` exits | before a turn | when a turn finishes |
 |:--|:--|:--|
-| `0`: synced, no changes, or not a Syns folder | nothing | nothing |
-| `4`: resolution required | the CLI's instruction is prepended to the turn, asking the agent to finish it before new work | `before_agent_finalize` answers `revise` with the CLI's instruction. From `agent_end`, which can only observe, the next turn's pull hands it over. |
+| `0`: synced, no changes, or not a Syns folder | in a Syns folder, one line naming `syns guide` is prepended to the turn; elsewhere nothing | nothing |
+| `4`: resolution required | the CLI's instruction is prepended to the turn, asking the agent to finish it before new work, then the line naming `syns guide` | `before_agent_finalize` answers `revise` with the CLI's instruction. From `agent_end`, which can only observe, the next turn's pull hands it over. |
 | anything else: a credential or permission failure, an unreachable server, a validation failure, attention required | a `[syns]` warning with the CLI's own line in the gateway log | the same; the agent is not continued |
 
 Nothing publishes past a moved head until the agent runs `syns resolution continue`. The agent is sent back once per turn. If the pass after that still leaves the resolution unfinished, it is logged instead, and the next turn starts over.

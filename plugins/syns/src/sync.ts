@@ -2,9 +2,12 @@
  * The Syns side of the OpenClaw plugin, kept free of the Plugin SDK so it can be
  * tested on its own. It runs `syns pull` and `syns sync` — the commands a person
  * runs — and maps their exit code to OpenClaw and nothing more:
- * - 0 (synced, no changes, not a Syns folder) adds nothing and logs nothing;
+ * - 0 (synced, no changes, not a Syns folder) logs nothing; before every turn in a
+ *   Syns folder, with a CLI that has `syns guide`, it prepends one line naming it
+ *   (OpenClaw keeps no prepended context in the session), and adds nothing else;
  * - 4 (resolution required) continues the agent with the CLI's own output, once per
- *   turn: asked again in the same turn, it is logged instead;
+ *   turn: asked again in the same turn, it is logged instead; before a turn, followed
+ *   by that line;
  * - anything else is logged with the CLI's own line, and never continues it.
  * SYNS_INTEGRATION, SYNS_RUN and SYNS_TRIGGER default to `openclaw`, the session
  * and `start`/`finish` wherever the gateway environment has not set them.
@@ -21,6 +24,7 @@ const SYNC_TIMEOUT_MS = 280_000;
 const INSTALL_TIMEOUT_MS = 120_000;
 const INSTALL_COMMAND = "curl -fsSL https://install.syns.dev/install.sh | sh";
 const REMEMBERED = 500;
+const GUIDE_LINE = "This folder is a Syns workspace, shown on syns.dev. Before you build or change its pages, run `syns guide`.";
 
 export interface CommandResult {
   code: number;
@@ -223,13 +227,31 @@ export function createSyns(config: SynsConfig, host: SynsHost) {
     }));
   }
 
-  /** `agent_turn_prepare`: pull, prepending a pending resolution to the turn. */
+  /** The line naming `syns guide`, where this CLI has the command: an older one gets no pointer to a command it lacks. */
+  async function guideLine(cwd: string): Promise<string | null> {
+    const executable = await ensureSyns(cwd);
+    if (!executable) return null;
+    if ((await host.exec(executable, ["guide", "--help"], { cwd, timeout: 10_000 })).code !== 0) return null;
+    return GUIDE_LINE;
+  }
+
+  /** `agent_turn_prepare`: pull, prepending a pending resolution to the turn, and the line naming `syns guide`. */
   async function turnPrepare(_event: unknown, ctx: HookContext = {}): Promise<{ prependContext: string } | undefined> {
     if (!pullOnTurnStart) return undefined;
     try {
-      const result = await runSyns("pull", ctx, cwdFor(ctx));
-      if (!result || result.code === 0) return undefined;
-      if (result.code === RESOLUTION_REQUIRED) return { prependContext: pendingBeforeNewWork(result.output) };
+      const cwd = cwdFor(ctx);
+      const result = await runSyns("pull", ctx, cwd);
+      if (!result) return undefined;
+      if (result.code === 0) {
+        // A pull that wrote anything stood in a Syns folder; outside one it writes nothing.
+        const line = result.output === "" ? null : await guideLine(cwd);
+        return line ? { prependContext: line } : undefined;
+      }
+      if (result.code === RESOLUTION_REQUIRED) {
+        const pending = pendingBeforeNewWork(result.output);
+        const line = await guideLine(cwd);
+        return { prependContext: line ? `${pending}\n\n${line}` : pending };
+      }
       host.warn(`syns pull: ${result.output}`);
     } catch (error) {
       host.warn(`pull hook error: ${errorText(error)}`);

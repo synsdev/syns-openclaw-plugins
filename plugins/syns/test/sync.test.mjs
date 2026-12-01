@@ -14,7 +14,11 @@ const INSTRUCTION = [
 
 const ctx = { runId: "run-1", sessionId: "sess-1", sessionKey: "agent:main:1", workspaceDir: "/work/repo" };
 
-function harness({ config = {}, env = { HOME: "/home/alice" }, enqueue = true } = {}) {
+const LINE = "This folder is a Syns workspace, shown on syns.dev. Before you build or change its pages, run `syns guide`.";
+const PULLED = { code: 0, output: "Pulled alice/proj: 1 downloaded, 2 unchanged, 0 deleted" };
+
+// `guideCode`: the exit of `syns guide --help`, 0 on a CLI that has the command and 2 on one that does not.
+function harness({ config = {}, env = { HOME: "/home/alice" }, enqueue = true, guideCode = 0 } = {}) {
   const calls = [];
   const infos = [];
   const warnings = [];
@@ -26,6 +30,7 @@ function harness({ config = {}, env = { HOME: "/home/alice" }, enqueue = true } 
     cwd: () => "/gateway",
     exec: async (command, args, options) => {
       calls.push({ command, args, ...options });
+      if (args[0] === "guide") return { code: guideCode, output: "" };
       return queue.shift() ?? ok;
     },
     info: (message) => infos.push(message),
@@ -42,6 +47,7 @@ function harness({ config = {}, env = { HOME: "/home/alice" }, enqueue = true } 
     injections,
     answers: (...results) => { queue.push(...results); },
     runs: () => calls.filter((call) => call.args[0] === "pull" || call.args[0] === "sync"),
+    guides: () => calls.filter((call) => call.args[0] === "guide"),
   };
 }
 
@@ -50,16 +56,63 @@ const provenance = ({ env }) => [env.SYNS_INTEGRATION, env.SYNS_RUN, env.SYNS_TR
 // ---- silent successes -------------------------------------------------------
 
 test("pulls before a turn with start provenance in the turn's workspace, adding nothing when it lands", async () => {
-  const h = harness();
-  h.answers({ code: 0, output: "Pulled alice/proj: 1 downloaded, 2 unchanged, 0 deleted" });
+  const h = harness({ guideCode: 2 });
+  h.answers(PULLED);
   assert.equal(await h.syns.turnPrepare({}, ctx), undefined);
   assert.deepEqual(h.calls.map(({ command, args }) => [command, args]), [
     ["syns", ["--help"]],
     ["syns", ["pull", "--if-repo"]],
+    ["syns", ["guide", "--help"]],
   ]);
   assert.equal(h.calls[1].cwd, "/work/repo");
   assert.deepEqual(provenance(h.calls[1]), ["openclaw", "sess-1", "start"]);
   assert.deepEqual([h.infos, h.warnings], [[], []]);
+});
+
+// ---- the line naming `syns guide` --------------------------------------------
+
+test("every turn in a Syns folder is prepended the line naming syns guide, a new session's too", async () => {
+  const h = harness();
+  h.answers(PULLED, PULLED, PULLED, PULLED);
+  assert.deepEqual(await h.syns.turnPrepare({}, ctx), { prependContext: LINE });
+  // OpenClaw keeps no prepended context in the session, so each turn carries it again
+  assert.deepEqual(await h.syns.turnPrepare({}, { ...ctx, runId: "run-2" }), { prependContext: LINE });
+  // `/new`: the same key, a new session id
+  assert.deepEqual(await h.syns.turnPrepare({}, { ...ctx, runId: "run-3", sessionId: "sess-2" }), {
+    prependContext: LINE,
+  });
+  // a turn naming no session at all
+  assert.deepEqual(await h.syns.turnPrepare({}, { runId: "run-4", workspaceDir: "/work/repo" }), {
+    prependContext: LINE,
+  });
+  assert.equal(h.guides().length, 4);
+  assert.deepEqual([h.infos, h.warnings], [[], []]);
+});
+
+test("outside a Syns folder a turn gets no line", async () => {
+  const h = harness();
+  h.answers(ok);
+  assert.equal(await h.syns.turnPrepare({}, ctx), undefined);
+  assert.equal(h.guides().length, 0);
+});
+
+test("a resolution pending before a turn is followed by the line, on every turn", async () => {
+  const h = harness();
+  h.answers({ code: 4, output: INSTRUCTION }, { code: 4, output: INSTRUCTION });
+  const both = {
+    prependContext: `A Syns resolution is pending in this folder. Finish it before new work.\n\n${INSTRUCTION}\n\n${LINE}`,
+  };
+  assert.deepEqual(await h.syns.turnPrepare({}, ctx), both);
+  assert.deepEqual(await h.syns.turnPrepare({}, { ...ctx, runId: "run-2" }), both);
+});
+
+test("a CLI without syns guide gets no line", async () => {
+  const h = harness({ guideCode: 2 });
+  h.answers(PULLED, { code: 4, output: INSTRUCTION });
+  assert.equal(await h.syns.turnPrepare({}, ctx), undefined);
+  assert.deepEqual(await h.syns.turnPrepare({}, { ...ctx, runId: "run-2" }), {
+    prependContext: `A Syns resolution is pending in this folder. Finish it before new work.\n\n${INSTRUCTION}`,
+  });
 });
 
 test("a configured cwd, then SYNS_CWD, outrank the turn's workspace", async () => {
@@ -125,7 +178,7 @@ test("resolution required at finalize sends the agent back once per turn", async
 });
 
 test("a resolution pending before a turn is prepended to that turn", async () => {
-  const h = harness();
+  const h = harness({ guideCode: 2 });
   h.answers({ code: 4, output: INSTRUCTION });
   assert.deepEqual(await h.syns.turnPrepare({}, ctx), {
     prependContext: `A Syns resolution is pending in this folder. Finish it before new work.\n\n${INSTRUCTION}`,

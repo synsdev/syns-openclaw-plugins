@@ -4,6 +4,12 @@ All notable changes to `syns-openclaw-plugins` are documented here. The format f
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-12-01
+
+### Added
+
+- Before every turn in a Syns folder, the `syns` plugin prepends one line: "This folder is a Syns workspace, shown on syns.dev. Before you build or change its pages, run `syns guide`." It follows the resolution instruction when one is pending. OpenClaw keeps no prepended context in the session, so each turn carries it. Outside a Syns folder, and with a CLI that has no `syns guide`, nothing is added. `syns upgrade` brings the command.
+
 ## [0.2.1] — 2026-09-14
 
 ### Changed
